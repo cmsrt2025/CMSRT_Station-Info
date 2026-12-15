@@ -27,9 +27,9 @@ const CONFIG = {
   dwdmColumnIndex: 8,
   mplsColumn: 'MPLS Site Type',
   dwgUrlColumn: 'Ins DWG',
-  defaultFilterColumns: ['Consultant', 'Region', 'Province', 'Type of station', 'MPLS Site Type'],
+  defaultFilterColumns: ['Station Name', 'Consultant', 'Region', 'Province', 'Type of station', 'MPLS Site Type'],
   // คอลัมน์ที่ต้องการให้มี filter (checkbox)
-  filterColumns: ['Consultant', 'Region', 'Province', 'Type of station', 'MPLS Site Type', 'Status', 'DWDM Site type'],
+  filterColumns: ['Station Name', 'Consultant', 'Region', 'Province', 'Type of station', 'MPLS Site Type', 'Status', 'DWDM Site type'],
   // คอลัมน์ที่ไม่ต้องการแสดงใน popup
   excludeFromPopup: ['Ins DWG']
 };
@@ -913,7 +913,7 @@ function buildFilterSelector() {
 
     const cbLabel = document.createElement('label');
     cbLabel.htmlFor = checkbox.id;
-    cbLabel.textContent = colName;
+    cbLabel.textContent = getFilterDisplayName(colName);
 
     checkboxItem.appendChild(checkbox);
     checkboxItem.appendChild(cbLabel);
@@ -962,8 +962,11 @@ function createFilters(columns, data) {
     const colIndex = getColumnIndex(colName);
     if (colIndex === -1) return;
 
+    const isStationFilter = normalizeColumnName(colName) === normalizeColumnName(CONFIG.nameColumn);
     const values = data.map(row => row[colIndex]).filter(v => v);
-    const uniqueValues = [...new Set(values)].sort();
+    const uniqueValues = isStationFilter
+      ? [...new Set(values)]
+      : [...new Set(values)].sort();
 
     if (uniqueValues.length === 0) return;
 
@@ -982,7 +985,7 @@ function createFilters(columns, data) {
     arrow.textContent = '▼';
 
     const label = document.createElement('label');
-    label.textContent = colName;
+    label.textContent = getFilterDisplayName(colName);
 
     titleDiv.appendChild(arrow);
     titleDiv.appendChild(label);
@@ -1024,7 +1027,50 @@ function createFilters(columns, data) {
 
     filterCheckboxes[colName] = [];
 
-    uniqueValues.forEach(val => {
+    let stationEntries = [];
+    if (isStationFilter) {
+      const noIndex = getColumnIndex(CONFIG.noColumn);
+      const regionIndex = getColumnIndex(CONFIG.regionColumn);
+
+      stationEntries = uniqueValues.map(name => {
+        const row = data.find(r => r[colIndex] === name);
+        const torValue = noIndex !== -1 && row ? row[noIndex] : '';
+        const regionValue = regionIndex !== -1 && row ? row[regionIndex] : '';
+        return {
+          name,
+          region: regionValue ? String(regionValue).trim() : 'ไม่ระบุ Region',
+          tor: getTorSortValue(torValue),
+          torText: torValue === null || torValue === undefined ? '' : String(torValue).trim()
+        };
+      });
+
+      stationEntries.sort((a, b) => {
+        const regionCompare = a.region.localeCompare(b.region, 'th');
+        if (regionCompare !== 0) return regionCompare;
+        if (a.tor.number !== null && b.tor.number !== null && a.tor.number !== b.tor.number) {
+          return a.tor.number - b.tor.number;
+        }
+        if (a.tor.number !== null && b.tor.number === null) return -1;
+        if (a.tor.number === null && b.tor.number !== null) return 1;
+        return a.name.localeCompare(b.name, 'th');
+      });
+    }
+
+    const valuesToRender = isStationFilter ? stationEntries : uniqueValues.map(value => ({ name: value }));
+    let currentRegion = null;
+
+    valuesToRender.forEach(entry => {
+      const val = entry.name;
+      if (isStationFilter) {
+        if (entry && entry.region !== currentRegion) {
+          currentRegion = entry.region;
+          const regionHeader = document.createElement('div');
+          regionHeader.className = 'station-region-group';
+          regionHeader.textContent = entry.region;
+          checkboxGroup.appendChild(regionHeader);
+        }
+      }
+
       const checkboxItem = document.createElement('div');
       checkboxItem.className = 'checkbox-item';
 
@@ -1037,7 +1083,9 @@ function createFilters(columns, data) {
 
       const cbLabel = document.createElement('label');
       cbLabel.htmlFor = checkbox.id;
-      cbLabel.textContent = val;
+      cbLabel.textContent = isStationFilter && entry.torText
+        ? `${entry.torText} - ${val}`
+        : val;
 
       checkboxItem.appendChild(checkbox);
       checkboxItem.appendChild(cbLabel);
@@ -1120,6 +1168,20 @@ function resetFilters() {
     });
   }
   applyFilters();
+}
+
+function getFilterDisplayName(colName) {
+  return normalizeColumnName(colName) === normalizeColumnName(CONFIG.nameColumn)
+    ? 'Station'
+    : colName;
+}
+
+function getTorSortValue(value) {
+  if (value === null || value === undefined) return { number: null, text: '' };
+  const text = String(value).trim();
+  const match = text.match(/-?\d+(?:\.\d+)?/);
+  if (!match) return { number: null, text };
+  return { number: Number(match[0]), text };
 }
 
 function createPopupContent(rowData) {
